@@ -24,7 +24,6 @@ from datetime import datetime
 # Configuration
 NINEROUTER_URL = "http://9router.valtech.my.id"
 NINEROUTER_PASSWORD = "Aldiputra@00"
-TEMPMAIL_API = "https://bot.valtech.my.id/generate"
 TEMPMAIL_BEARER = "hermes-secret-key-2026"
 TELEGRAM_CHAT_ID = "-1004341867952"
 TEMPMAIL_DOMAIN = "a.xunika.uk"
@@ -38,6 +37,7 @@ def log(message):
 def generate_email():
     """Generate temporary email via TempMail API"""
     log("Generating temporary email...")
+    
     headers = {"Authorization": f"Bearer {TEMPMAIL_BEARER}"}
     payload = {
         "action": "generate",
@@ -46,7 +46,7 @@ def generate_email():
     }
     
     try:
-        response = requests.post(TEMPMAIL_API, json=payload, headers=headers, timeout=30)
+        response = requests.post(OTP_API.replace("/otp", "/generate"), json=payload, headers=headers, timeout=30)
         response.raise_for_status()
         data = response.json()
         
@@ -64,13 +64,63 @@ def generate_email():
 def extract_name_from_email(email):
     """Extract and capitalize name from email username"""
     username = email.split("@")[0]
-    # Remove digits
-    name_part = re.sub(r'\d+', '', username)
-    # Split camelCase or lowercase
-    words = re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\d|\W|$)|\d+', name_part)
-    # Capitalize each word
-    full_name = " ".join(word.capitalize() for word in words if word)
-    return full_name if full_name else "Test User"
+    # Remove digits and make lowercase
+    name_part = re.sub(r'\d+', '', username).lower()
+    
+    # Mini database of common first names used by email generators
+    # Sorted generally by likelihood or just a broad collection
+    common_first_names = [
+        "james", "john", "robert", "michael", "william", "david", "richard", "joseph", "thomas", "charles",
+        "mary", "patricia", "linda", "barbara", "elizabeth", "jennifer", "maria", "susan", "margaret", "dorothy",
+        "zoey", "leah", "janice", "denise", "philip", "stewart", "christopher", "daniel", "paul", "mark", "donald",
+        "george", "kenneth", "steven", "edward", "brian", "ronald", "anthony", "kevin", "jason", "matthew", "gary",
+        "timothy", "jose", "larry", "jeffrey", "frank", "scott", "eric", "stephen", "andrew", "raymond", "gregory",
+        "joshua", "jerry", "dennis", "walter", "patrick", "peter", "harold", "douglas", "henry", "carl", "arthur",
+        "ryan", "roger", "joe", "juan", "jack", "albert", "jonathan", "justin", "terry", "gerald", "keith", "samuel",
+        "lisa", "nancy", "karen", "betty", "helen", "sandra", "donna", "carol", "ruth", "sharon", "michelle", "laura",
+        "sarah", "kimberly", "deborah", "jessica", "shirley", "cynthia", "angela", "melissa", "brenda", "amy", "anna",
+        "rebecca", "virginia", "kathleen", "pamela", "martha", "debra", "amanda", "stephanie", "carolyn", "christine",
+        "marie", "janet", "catherine", "frances", "ann", "joyce", "diane", "alice", "julie", "heather", "teresa",
+        "olivia", "emma", "charlotte", "amelia", "ava", "sophia", "isabella", "mia", "evelyn", "harper", "liam", "noah",
+        "oliver", "elijah", "lucas", "mason", "logan", "ethan", "aiden", "jackson", "lucy", "ruby", "grace", "chloe"
+    ]
+    
+    # Sort by length descending to match longer names first (e.g. "christopher" before "chris")
+    common_first_names.sort(key=len, reverse=True)
+    
+    # Try to find a matching first name
+    for first in common_first_names:
+        if name_part.startswith(first):
+            last = name_part[len(first):]
+            if last:  # Pastikan masih ada sisa untuk nama belakang
+                return f"{first.capitalize()} {last.capitalize()}"
+            break
+            
+    # Fallback: Asumsi pemisahan jika tidak ada di kamus.
+    # Kita cari titik tengah kata, lalu mencari huruf vokal terdekat untuk membelah
+    if len(name_part) > 4:
+        mid = len(name_part) // 2
+        split_index = mid
+        vowels = "aeiouy"
+        
+        # Cari huruf vokal terdekat dari tengah ke kiri dan kanan
+        for i in range(len(name_part)):
+            idx_left = mid - i
+            if idx_left > 1 and name_part[idx_left-1] in vowels:
+                split_index = idx_left
+                break
+            idx_right = mid + i
+            if idx_right < len(name_part) - 2 and name_part[idx_right-1] in vowels:
+                split_index = idx_right
+                break
+                
+        if 1 < split_index < len(name_part) - 1:
+            first = name_part[:split_index]
+            last = name_part[split_index:]
+            return f"{first.capitalize()} {last.capitalize()}"
+            
+    # Jika gagal juga (kata terlalu pendek)
+    return name_part.capitalize()
 
 def generate_password(email):
     """Generate password: A + full email"""
@@ -216,6 +266,10 @@ async def main():
             
             # Step 11: Fill name with human-like typing
             log("📝 Step 11: Filling name (human-like typing)...")
+            
+            # Delay 2 detik sebelum memulai pengisian
+            await asyncio.sleep(2)
+            
             name_input = page.locator("input[type='text']").first
             await name_input.click()
             await asyncio.sleep(0.3)
@@ -225,7 +279,16 @@ async def main():
             continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
             await continue_btn.click()
             log("✅ Name submitted")
-            await asyncio.sleep(3)
+            await asyncio.sleep(2)
+            
+            # Mekanisme pencadangan (fallback) jika klik pertama gagal atau halaman lambat
+            try:
+                if await continue_btn.is_visible():
+                    log("⚠️  Form masih terbuka, mengklik tombol Continue sekali lagi...")
+                    await continue_btn.click(timeout=3000)
+                    await asyncio.sleep(2)
+            except Exception:
+                pass
             
             # Step 12: Auto-poll OTP via API
             log("🔄 Step 12: Auto-polling OTP via API...")
