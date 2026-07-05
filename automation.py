@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""
+AWS Account Signup Automation via 9Router OAuth
+Using Playwright Python (Stable & Mature)
+
+Workflow:
+1. Generate email via TempMail API
+2. Login to 9router
+3. Navigate to Kiro provider
+4. Click Add → AWS Builder ID
+5. Extract device URL
+6. Open device URL in FRESH incognito context
+7. Fill signup form (email, name, OTP, password)
+8. Approve OAuth
+"""
+
+import asyncio
+from playwright.async_api import async_playwright
+import requests
+import time
+import re
+from datetime import datetime
+
+# Configuration
+NINEROUTER_URL = "http://9router.valtech.my.id"
+NINEROUTER_PASSWORD = "Aldiputra@00"
+TEMPMAIL_API = "https://bot.valtech.my.id/generate"
+TEMPMAIL_BEARER = "hermes-secret-key-2026"
+TELEGRAM_CHAT_ID = "-1004341867952"
+TEMPMAIL_DOMAIN = "a.xunika.uk"
+OTP_API = "https://bot.valtech.my.id/otp"
+
+def log(message):
+    """Timestamped logging"""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC")
+    print(f"[{timestamp}] {message}")
+
+def generate_email():
+    """Generate temporary email via TempMail API"""
+    log("Generating temporary email...")
+    headers = {"Authorization": f"Bearer {TEMPMAIL_BEARER}"}
+    payload = {
+        "action": "generate",
+        "telegram_chat_id": TELEGRAM_CHAT_ID,
+        "domain": TEMPMAIL_DOMAIN
+    }
+    
+    try:
+        response = requests.post(TEMPMAIL_API, json=payload, headers=headers, timeout=30)
+        response.raise_for_status()
+        data = response.json()
+        
+        if data.get("success"):
+            email = data.get("email")
+            log(f"✅ Email generated: {email}")
+            return email
+        else:
+            log(f"❌ TempMail API error: {data}")
+            return None
+    except Exception as e:
+        log(f"❌ Failed to generate email: {e}")
+        return None
+
+def extract_name_from_email(email):
+    """Extract and capitalize name from email username"""
+    username = email.split("@")[0]
+    # Remove digits
+    name_part = re.sub(r'\d+', '', username)
+    # Split camelCase or lowercase
+    words = re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\d|\W|$)|\d+', name_part)
+    # Capitalize each word
+    full_name = " ".join(word.capitalize() for word in words if word)
+    return full_name if full_name else "Test User"
+
+def generate_password(email):
+    """Generate password: A + full email"""
+    return f"A{email}"
+
+async def main():
+    log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    log("AWS ACCOUNT SIGNUP AUTOMATION - PLAYWRIGHT")
+    log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    
+    # Step 0: Generate email and credentials
+    email = generate_email()
+    if not email:
+        log("❌ Cannot proceed without email")
+        log("⚠️  TempMail API timeout - check bot.valtech.my.id status")
+        return
+    
+    full_name = extract_name_from_email(email)
+    password = generate_password(email)
+    
+    log(f"📋 Credentials prepared:")
+    log(f"   Email: {email}")
+    log(f"   Name: {full_name}")
+    log(f"   Password: {password}")
+    
+    async with async_playwright() as p:
+        # Launch browser in FRESH incognito context
+        log("🌐 Launching Chromium with fresh incognito context...")
+        browser = await p.chromium.launch(
+            headless=False,
+            args=[
+                '--disable-blink-features=AutomationControlled',
+                '--disable-dev-shm-usage',
+                '--no-sandbox',
+                '--disable-setuid-sandbox'
+            ]
+        )
+        
+        # Create fresh incognito context (like Val's manual workflow)
+        context = await browser.new_context(
+            viewport={'width': 1920, 'height': 1080},
+            user_agent='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        )
+        
+        page = await context.new_page()
+        
+        try:
+            # Step 1: Navigate to 9router
+            log(f"🔗 Navigating to {NINEROUTER_URL}...")
+            await page.goto(NINEROUTER_URL, wait_until='domcontentloaded')
+            await asyncio.sleep(2)
+            log("✅ Page loaded")
+            
+            # Step 2: Login to 9router
+            log("🔐 Logging in to 9router...")
+            await page.fill("input[type='password']", NINEROUTER_PASSWORD)
+            await page.click("button[type='submit']")
+            await asyncio.sleep(3)
+            log("✅ Login submitted")
+            
+            # Step 3: Navigate to Kiro page
+            log("🔗 Navigating to Kiro provider page...")
+            kiro_url = f"{NINEROUTER_URL}/dashboard/providers/kiro"
+            await page.goto(kiro_url, wait_until='domcontentloaded')
+            await asyncio.sleep(3)
+            log(f"✅ At {kiro_url}")
+            
+            # Step 4: Scroll to reveal Add button
+            log("📜 Scrolling down to reveal Add button...")
+            for i in range(5):
+                await page.evaluate("window.scrollBy(0, 300)")
+                await asyncio.sleep(0.3)
+            
+            # Step 5: Click Add button
+            log("🔍 Finding and clicking Add button...")
+            add_button = page.locator("text=Add").first
+            await add_button.click()
+            await asyncio.sleep(2)
+            log("✅ Add button clicked")
+            
+            # Step 6: Click AWS Builder ID (Wait for new tab)
+            log("🔍 Finding and clicking AWS Builder ID (waiting for new tab)...")
+            async with context.expect_page() as new_page_info:
+                aws_button = page.locator("text=AWS Builder ID").first
+                await aws_button.click()
+            
+            # Reassign page ke tab yang baru terbuka
+            page = await new_page_info.value
+            await page.wait_for_load_state('domcontentloaded')
+            log("✅ AWS Builder ID clicked, new tab opened automatically.")
+            
+            # Step 7: Extract user code from URL for logging
+            user_code_match = re.search(r'user_code=([A-Z0-9\-]+)', page.url)
+            if user_code_match:
+                user_code = user_code_match.group(1)
+                log(f"   User code: {user_code}")
+            else:
+                user_code = "UNKNOWN"
+                log(f"⚠️  User code not found in URL: {page.url}")
+            
+            # Step 8: (Omitted because tab is already opened)
+            
+            # Step 9: Wait for page to render (React SPA)
+            log("🔍 Waiting for AWS page to render...")
+            try:
+                # Tunggu hingga input email muncul (maks 15 detik)
+                await page.wait_for_selector("input[type='email']", timeout=15000)
+                page_text = await page.content()
+                
+                if "Authorization requested" in page_text or "Autorisierung" in page_text:
+                    log("❌ FAILED: Page shows 'Authorization requested' (device confirmation)")
+                    log("   Expected: Email input form for new account signup")
+                    log("   This means Playwright also has cached AWS session!")
+                    return
+                
+                log("🎉 SUCCESS! Email input form appeared!")
+                log("   This is the NEW ACCOUNT SIGNUP flow!")
+                log("")
+                log("   Playwright + fresh incognito context BYPASSED the fingerprint lock!")
+                log("   Val's hypothesis was correct!")
+                log("")
+            except Exception as e:
+                log("⚠️  Timeout waiting for email input to render.")
+                log("   AWS might be blocking the headless browser or loading too slowly.")
+                page_text = await page.content()
+                log(f"   URL: {page.url}")
+                log(f"   Content preview: {page_text[:500]}")
+                return
+            
+            # Step 10: Fill email with human-like typing
+            log("📝 Step 10: Filling email (human-like typing)...")
+            email_input = page.locator("input[type='email']").first
+            await email_input.click()
+            await asyncio.sleep(0.3)
+            await email_input.press_sequentially(email, delay=75)
+            await asyncio.sleep(0.5)
+            
+            # Click Continue button
+            continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
+            await continue_btn.click()
+            log("✅ Email submitted")
+            await asyncio.sleep(3)
+            
+            # Step 11: Fill name with human-like typing
+            log("📝 Step 11: Filling name (human-like typing)...")
+            name_input = page.locator("input[type='text']").first
+            await name_input.click()
+            await asyncio.sleep(0.3)
+            await name_input.press_sequentially(full_name, delay=75)
+            await asyncio.sleep(0.5)
+            
+            continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
+            await continue_btn.click()
+            log("✅ Name submitted")
+            await asyncio.sleep(3)
+            
+            # Step 12: Auto-poll OTP via API
+            log("🔄 Step 12: Auto-polling OTP via API...")
+            log(f"   Endpoint: {OTP_API}?email={email}")
+            
+            otp_code = None
+            headers = {"Authorization": f"Bearer {TEMPMAIL_BEARER}"}
+            
+            for attempt in range(20):  # Maks 20x percobaan = ~60 detik
+                await asyncio.sleep(3)
+                try:
+                    loop = asyncio.get_running_loop()
+                    def fetch_otp():
+                        resp = requests.get(OTP_API, params={"email": email}, headers=headers, timeout=10)
+                        resp.raise_for_status()
+                        return resp.json()
+                    
+                    data = await loop.run_in_executor(None, fetch_otp)
+                    otp_code = data.get("otp")
+                    
+                    if otp_code:
+                        log(f"✅ OTP diterima: {otp_code}")
+                        break
+                    else:
+                        log(f"   ⏳ OTP belum tersedia (attempt {attempt + 1}/20)...")
+                except Exception as e:
+                    log(f"   ⚠️  Gagal polling OTP: {e}")
+            
+            if not otp_code:
+                log("❌ OTP tidak diterima dalam batas waktu. Membatalkan...")
+                return
+            
+            # Auto-fill OTP ke browser
+            log("📝 Mengisi OTP ke form browser...")
+            try:
+                otp_input = page.locator("input[type='text'], input[type='number'], input[data-testid*='otp'], input[autocomplete='one-time-code']").first
+                await otp_input.click()
+                await otp_input.press_sequentially(otp_code, delay=100)
+                log("✅ OTP diketik")
+                await asyncio.sleep(0.5)
+                
+                # Submit OTP
+                submit_btn = page.locator("button:has-text('Continue'), button:has-text('Verify'), button:has-text('Lanjutkan'), button:has-text('Submit')").first
+                await submit_btn.click()
+                log("✅ OTP submitted")
+                await asyncio.sleep(3)
+            except Exception as e:
+                log(f"⚠️  Gagal auto-fill OTP: {e}")
+                log("   Silakan isi OTP secara manual di browser...")
+            
+            # Tunggu halaman password muncul
+            try:
+                await page.wait_for_selector("input[type='password']", timeout=15000)
+                log("✅ Halaman password terdeteksi")
+            except:
+                log("⚠️  Timeout menunggu halaman password")
+                return
+            
+            # Step 13: Fill password
+            log("📝 Step 13: Filling password...")
+            
+            # Beri jeda sejenak agar AWS selesai memunculkan kolom password kedua (SPA rendering)
+            await asyncio.sleep(1.5)
+            
+            password_inputs = page.locator("input[type='password']")
+            count = await password_inputs.count()
+            
+            if count >= 2:
+                await password_inputs.nth(0).fill(password)
+                await password_inputs.nth(1).fill(password)
+                log("✅ Password filled in both fields")
+                await asyncio.sleep(0.5)
+                
+                continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
+                await continue_btn.click()
+                log("✅ Password submitted")
+                await asyncio.sleep(3)
+            elif count == 1:
+                await password_inputs.nth(0).fill(password)
+                log("✅ Password filled in 1 field")
+                await asyncio.sleep(0.5)
+                
+                continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
+                await continue_btn.click()
+                log("✅ Password submitted")
+                await asyncio.sleep(3)
+            else:
+                log(f"⚠️  Expected at least 1 password field, found {count}")
+            
+            # Step 14: Confirm and allow OAuth
+            log("🔐 Step 14: Finalizing OAuth...")
+            
+            try:
+                # Click "Confirm and continue"
+                confirm_btn = page.locator("button:has-text('Confirm'), button:has-text('Konfirmasi')").first
+                await confirm_btn.click(timeout=5000)
+                log("✅ Confirmation clicked")
+                await asyncio.sleep(3)
+                
+                # Click "Allow access"
+                allow_btn = page.locator("button:has-text('Allow'), button:has-text('Izinkan')").first
+                await allow_btn.click(timeout=5000)
+                log("✅ OAuth allowed")
+                await asyncio.sleep(3)
+            except Exception as e:
+                log("⚠️  Tombol konfirmasi tidak ditemukan. AWS kemungkinan sudah auto-redirect.")
+                log("   Melanjutkan ke tahap akhir...")
+            
+            log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+            log("🎉 AWS ACCOUNT SIGNUP COMPLETE!")
+            log(f"   Email: {email}")
+            log(f"   Password: {password}")
+            log(f"   User code: {user_code}")
+            log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        
+        except Exception as e:
+            log(f"❌ Error: {e}")
+            import traceback
+            traceback.print_exc()
+        
+        finally:
+            log("🧹 Cleaning up...")
+            await context.close()
+            await browser.close()
+            log("✅ Browser closed")
+
+if __name__ == "__main__":
+    asyncio.run(main())
