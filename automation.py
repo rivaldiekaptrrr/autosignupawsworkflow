@@ -126,6 +126,26 @@ def generate_password(email):
     """Generate password: A + full email"""
     return f"A{email}"
 
+async def retry_with_refresh(page, action_fn, description, max_retries=3, post_refresh_fn=None):
+    """
+    Menjalankan action_fn. Jika gagal, refresh halaman dan coba lagi (maks 3x).
+    - post_refresh_fn: fungsi async opsional yang dijalankan SETELAH refresh.
+    """
+    for attempt in range(1, max_retries + 1):
+        try:
+            return await action_fn()
+        except Exception as e:
+            if attempt < max_retries:
+                log(f"⚠️  [{description}] Gagal (attempt {attempt}/{max_retries}), refresh halaman...")
+                await page.reload(wait_until='domcontentloaded')
+                import asyncio
+                await asyncio.sleep(2)
+                if post_refresh_fn:
+                    await post_refresh_fn()
+            else:
+                log(f"❌ [{description}] Gagal setelah {max_retries}x percobaan. Membatalkan...")
+                raise e
+
 async def main():
     log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     log("AWS ACCOUNT SIGNUP AUTOMATION - PLAYWRIGHT")
@@ -170,42 +190,61 @@ async def main():
         try:
             # Step 1: Navigate to 9router
             log(f"🔗 Navigating to {NINEROUTER_URL}...")
-            await page.goto(NINEROUTER_URL, wait_until='domcontentloaded')
-            await asyncio.sleep(2)
+            async def step1():
+                await page.goto(NINEROUTER_URL, wait_until='domcontentloaded')
+                await asyncio.sleep(2)
+            await retry_with_refresh(page, step1, "Step 1: Navigate to 9router")
             log("✅ Page loaded")
             
             # Step 2: Login to 9router
             log("🔐 Logging in to 9router...")
-            await page.fill("input[type='password']", NINEROUTER_PASSWORD)
-            await page.click("button[type='submit']")
-            await asyncio.sleep(3)
+            async def step2():
+                await page.fill("input[type='password']", NINEROUTER_PASSWORD)
+                await page.click("button[type='submit']")
+                await asyncio.sleep(3)
+            await retry_with_refresh(page, step2, "Step 2: Login to 9router")
             log("✅ Login submitted")
             
             # Step 3: Navigate to Kiro page
             log("🔗 Navigating to Kiro provider page...")
             kiro_url = f"{NINEROUTER_URL}/dashboard/providers/kiro"
-            await page.goto(kiro_url, wait_until='domcontentloaded')
-            await asyncio.sleep(3)
+            async def step3():
+                await page.goto(kiro_url, wait_until='domcontentloaded')
+                await asyncio.sleep(3)
+            await retry_with_refresh(page, step3, "Step 3: Navigate to Kiro page")
             log(f"✅ At {kiro_url}")
             
             # Step 4: Scroll to reveal Add button
             log("📜 Scrolling down to reveal Add button...")
-            for i in range(5):
-                await page.evaluate("window.scrollBy(0, 300)")
-                await asyncio.sleep(0.3)
+            async def scroll_down():
+                for i in range(5):
+                    await page.evaluate("window.scrollBy(0, 300)")
+                    await asyncio.sleep(0.3)
+            await scroll_down()
             
             # Step 5: Click Add button
             log("🔍 Finding and clicking Add button...")
-            add_button = page.locator("text=Add").first
-            await add_button.click()
-            await asyncio.sleep(2)
+            async def step5():
+                add_button = page.locator("button:has-text('Add')").first
+                await add_button.click()
+                await asyncio.sleep(2)
+            await retry_with_refresh(page, step5, "Step 5: Click Add button", post_refresh_fn=scroll_down)
             log("✅ Add button clicked")
             
             # Step 6: Click AWS Builder ID (Wait for new tab)
             log("🔍 Finding and clicking AWS Builder ID (waiting for new tab)...")
             async with context.expect_page() as new_page_info:
                 aws_button = page.locator("text=AWS Builder ID").first
-                await aws_button.click()
+                for attempt in range(1, 4):
+                    try:
+                        await aws_button.click(timeout=10000)
+                        break
+                    except Exception as e:
+                        if attempt < 3:
+                            log(f"⚠️  [Step 6: Click AWS Builder ID] Gagal klik (attempt {attempt}/3), mencoba lagi...")
+                            await asyncio.sleep(2)
+                        else:
+                            raise e
             
             # Reassign page ke tab yang baru terbuka
             page = await new_page_info.value
@@ -225,9 +264,14 @@ async def main():
             
             # Step 9: Wait for page to render (React SPA)
             log("🔍 Waiting for AWS page to render...")
+            async def wait_aws_render():
+                await page.wait_for_selector("input[type='email']", timeout=30000)
+            
+            async def post_refresh_aws():
+                await asyncio.sleep(2)
+                
             try:
-                # Tunggu hingga input email muncul (maks 15 detik)
-                await page.wait_for_selector("input[type='email']", timeout=15000)
+                await retry_with_refresh(page, wait_aws_render, "Step 9: Wait for AWS page to render", post_refresh_fn=post_refresh_aws)
                 page_text = await page.content()
                 
                 if "Authorization requested" in page_text or "Autorisierung" in page_text:
@@ -243,7 +287,7 @@ async def main():
                 log("   Val's hypothesis was correct!")
                 log("")
             except Exception as e:
-                log("⚠️  Timeout waiting for email input to render.")
+                log("⚠️  Timeout waiting for email input to render setelah retry.")
                 log("   AWS might be blocking the headless browser or loading too slowly.")
                 page_text = await page.content()
                 log(f"   URL: {page.url}")
@@ -252,17 +296,20 @@ async def main():
             
             # Step 10: Fill email with human-like typing
             log("📝 Step 10: Filling email (human-like typing)...")
-            email_input = page.locator("input[type='email']").first
-            await email_input.click()
-            await asyncio.sleep(0.3)
-            await email_input.press_sequentially(email, delay=75)
-            await asyncio.sleep(0.5)
+            async def step10():
+                email_input = page.locator("input[type='email']").first
+                await email_input.click()
+                await asyncio.sleep(0.3)
+                await email_input.fill("")
+                await email_input.press_sequentially(email, delay=75)
+                await asyncio.sleep(0.5)
+                
+                continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
+                await continue_btn.click()
+                await asyncio.sleep(3)
             
-            # Click Continue button
-            continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
-            await continue_btn.click()
+            await retry_with_refresh(page, step10, "Step 10: Fill email")
             log("✅ Email submitted")
-            await asyncio.sleep(3)
             
             # Step 11: Fill name with human-like typing
             log("📝 Step 11: Filling name (human-like typing)...")
@@ -270,25 +317,29 @@ async def main():
             # Delay 2 detik sebelum memulai pengisian
             await asyncio.sleep(2)
             
-            name_input = page.locator("input[type='text']").first
-            await name_input.click()
-            await asyncio.sleep(0.3)
-            await name_input.press_sequentially(full_name, delay=75)
-            await asyncio.sleep(0.5)
-            
-            continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
-            await continue_btn.click()
+            async def step11():
+                name_input = page.locator("input[type='text']").first
+                await name_input.click()
+                await asyncio.sleep(0.3)
+                await name_input.fill("")
+                await name_input.press_sequentially(full_name, delay=75)
+                await asyncio.sleep(0.5)
+                
+                continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
+                await continue_btn.click()
+                await asyncio.sleep(2)
+                
+                # Mekanisme pencadangan (fallback) jika klik pertama gagal atau halaman lambat
+                try:
+                    if await continue_btn.is_visible():
+                        log("⚠️  Form masih terbuka, mengklik tombol Continue sekali lagi...")
+                        await continue_btn.click(timeout=3000)
+                        await asyncio.sleep(2)
+                except Exception:
+                    pass
+
+            await retry_with_refresh(page, step11, "Step 11: Fill name")
             log("✅ Name submitted")
-            await asyncio.sleep(2)
-            
-            # Mekanisme pencadangan (fallback) jika klik pertama gagal atau halaman lambat
-            try:
-                if await continue_btn.is_visible():
-                    log("⚠️  Form masih terbuka, mengklik tombol Continue sekali lagi...")
-                    await continue_btn.click(timeout=3000)
-                    await asyncio.sleep(2)
-            except Exception:
-                pass
             
             # Step 12: Auto-poll OTP via API
             log("🔄 Step 12: Auto-polling OTP via API...")
@@ -323,9 +374,10 @@ async def main():
             
             # Auto-fill OTP ke browser
             log("📝 Mengisi OTP ke form browser...")
-            try:
+            async def step12_otp():
                 otp_input = page.locator("input[type='text'], input[type='number'], input[data-testid*='otp'], input[autocomplete='one-time-code']").first
                 await otp_input.click()
+                await otp_input.fill("")
                 await otp_input.press_sequentially(otp_code, delay=100)
                 log("✅ OTP diketik")
                 await asyncio.sleep(0.5)
@@ -335,13 +387,29 @@ async def main():
                 await submit_btn.click()
                 log("✅ OTP submitted")
                 await asyncio.sleep(3)
+                
+                # Mekanisme pencadangan (fallback) jika klik pertama gagal atau halaman lambat
+                try:
+                    if await submit_btn.is_visible():
+                        log("⚠️  Form masih terbuka, mengklik tombol Submit sekali lagi...")
+                        await submit_btn.click(timeout=3000)
+                        await asyncio.sleep(2)
+                except Exception:
+                    pass
+
+            try:
+                await retry_with_refresh(page, step12_otp, "Step 12: Fill OTP")
             except Exception as e:
                 log(f"⚠️  Gagal auto-fill OTP: {e}")
                 log("   Silakan isi OTP secara manual di browser...")
             
             # Tunggu halaman password muncul
+            log("🔍 Menunggu halaman password...")
+            async def wait_pass():
+                await page.wait_for_selector("input[type='password']", timeout=45000)
+                
             try:
-                await page.wait_for_selector("input[type='password']", timeout=15000)
+                await retry_with_refresh(page, wait_pass, "Step 12: Wait for password page", post_refresh_fn=post_refresh_aws)
                 log("✅ Halaman password terdeteksi")
             except:
                 log("⚠️  Timeout menunggu halaman password")
@@ -350,8 +418,12 @@ async def main():
             # Step 13: Fill password
             log("📝 Step 13: Filling password...")
             
-            # Beri jeda sejenak agar AWS selesai memunculkan kolom password kedua (SPA rendering)
-            await asyncio.sleep(1.5)
+            # Tunggu secara dinamis hingga kolom password kedua muncul (maksimal 5 detik)
+            for _ in range(10):
+                count = await page.locator("input[type='password']").count()
+                if count >= 2:
+                    break
+                await asyncio.sleep(0.5)
             
             password_inputs = page.locator("input[type='password']")
             count = await password_inputs.count()
