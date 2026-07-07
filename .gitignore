@@ -1,0 +1,63 @@
+# ─── Python ───────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+*.egg-link
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ─── Virtual Environment ──────────────────────────────────
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# ─── Playwright ───────────────────────────────────────────
+# Browser state/profiles yang diunduh otomatis oleh Playwright
+playwright-report/
+test-results/
+
+# ─── Project-specific ─────────────────────────────────────
+# Folder Chrome profile yang dibuat saat runtime
+chrome_profile/
+
+# Screenshot error yang dihasilkan saat automation gagal
+*.png
+*.jpg
+*.jpeg
+
+# Log file jika ada
+*.log
+
+# ─── IDE & Editor ─────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ─── OS ───────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Desktop.ini

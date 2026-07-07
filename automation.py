@@ -15,6 +15,7 @@ Workflow:
 """
 
 import asyncio
+import random
 from playwright.async_api import async_playwright
 import requests
 import time
@@ -28,6 +29,7 @@ TEMPMAIL_BEARER = "hermes-secret-key-2026"
 TELEGRAM_CHAT_ID = "-1004341867952"
 TEMPMAIL_DOMAIN = "a.xunika.uk"
 OTP_API = "https://bot.valtech.my.id/otp"
+
 
 def log(message):
     """Timestamped logging"""
@@ -169,23 +171,64 @@ async def main():
     async with async_playwright() as p:
         # Launch browser in FRESH incognito context
         log("🌐 Launching Chromium with fresh incognito context...")
+        
+        # Randomize viewport slightly so fingerprint isn't identical every run
+        viewport_w = random.randint(1280, 1920)
+        viewport_h = random.randint(768, 1080)
+        
         browser = await p.chromium.launch(
             headless=False,
             args=[
                 '--disable-blink-features=AutomationControlled',
                 '--disable-dev-shm-usage',
                 '--no-sandbox',
-                '--disable-setuid-sandbox'
+                '--disable-setuid-sandbox',
+                '--disable-infobars',
+                '--disable-notifications',
+                '--disable-extensions',
+                '--disable-popup-blocking',
+                '--start-maximized',
+                '--lang=en-US,en;q=0.9',
             ]
         )
         
-        # Create fresh incognito context (like Val's manual workflow)
+        # Helper: human-like random delay (bukan selalu delay yang sama)
+        async def human_delay(min_s=0.5, max_s=2.0):
+            await asyncio.sleep(random.uniform(min_s, max_s))
+        
+        # Helper: simulasi gerakan mouse sebelum klik (agar tidak langsung teleport)
+        async def human_move_and_click(locator):
+            box = await locator.bounding_box()
+            if box:
+                # Gerak ke titik acak di area elemen, bukan tepat tengahnya
+                target_x = box['x'] + random.uniform(box['width'] * 0.3, box['width'] * 0.7)
+                target_y = box['y'] + random.uniform(box['height'] * 0.3, box['height'] * 0.7)
+                await page.mouse.move(target_x - random.randint(40, 80), target_y - random.randint(5, 20))
+                await human_delay(0.1, 0.3)
+                await page.mouse.move(target_x, target_y)
+                await human_delay(0.05, 0.15)
+            # Gunakan DOM click untuk memastikan tombol asli yang tertekan, 
+            # bukan banner/elemen transparan yang menimpanya.
+            await locator.evaluate("node => node.click()")
+        
+
+        # Context 1: TANPA proxy - untuk login 9router (server internal)
         context = await browser.new_context(
-            viewport={'width': 1920, 'height': 1080},
-            user_agent='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+            viewport={'width': viewport_w, 'height': viewport_h},
+            locale='en-US',
+            timezone_id='America/New_York',
         )
         
+        # Inject JS untuk menyembunyikan tanda-tanda Playwright/automation
+        await context.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+            Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+            window.chrome = { runtime: {} };
+        """)
+        
         page = await context.new_page()
+
         
         try:
             # Step 1: Navigate to 9router
@@ -218,8 +261,9 @@ async def main():
             log("📜 Scrolling down to reveal Add button...")
             async def scroll_down():
                 for i in range(5):
-                    await page.evaluate("window.scrollBy(0, 300)")
-                    await asyncio.sleep(0.3)
+                    # Randomize scroll amount agar tidak terlihat seperti robot
+                    await page.evaluate(f"window.scrollBy(0, {random.randint(200, 400)})")
+                    await asyncio.sleep(random.uniform(0.2, 0.5))
             await scroll_down()
             
             # Step 5: Click Add button
@@ -231,8 +275,28 @@ async def main():
             await retry_with_refresh(page, step5, "Step 5: Click Add button", post_refresh_fn=scroll_down)
             log("✅ Add button clicked")
             
-            # Step 6: Click AWS Builder ID (Wait for new tab)
+            # Step 6: Click AWS Builder ID
+            # AWS tab akan dibuka di context BARU dengan proxy
             log("🔍 Finding and clicking AWS Builder ID (waiting for new tab)...")
+            
+            # Buat context baru untuk tab AWS + stealth settings
+            aws_context_kwargs = {
+                'viewport': {'width': viewport_w, 'height': viewport_h},
+                'locale': 'en-US',
+                'timezone_id': 'America/New_York',
+            }
+            aws_context = await browser.new_context(**aws_context_kwargs)
+            
+            # Terapkan stealth script yang sama ke context AWS
+            await aws_context.add_init_script("""
+                Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+                Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+                Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+                window.chrome = { runtime: {} };
+            """)
+            aws_page = await aws_context.new_page()
+            
+            # Klik tombol AWS Builder ID dari context 9router untuk mendapatkan URL-nya
             async with context.expect_page() as new_page_info:
                 aws_button = page.locator("text=AWS Builder ID").first
                 for attempt in range(1, 4):
@@ -246,10 +310,18 @@ async def main():
                         else:
                             raise e
             
-            # Reassign page ke tab yang baru terbuka
-            page = await new_page_info.value
-            await page.wait_for_load_state('domcontentloaded')
-            log("✅ AWS Builder ID clicked, new tab opened automatically.")
+            # Ambil URL dari tab yang dibuka 9router, lalu navigasikan aws_page ke URL tersebut
+            original_aws_tab = await new_page_info.value
+            await original_aws_tab.wait_for_load_state('domcontentloaded')
+            aws_url = original_aws_tab.url
+            await original_aws_tab.close()  # Tutup tab asli, kita pakai tab proxy
+            
+            log("✅ AWS Builder ID clicked, membuka di tab proxy...")
+            await aws_page.goto(aws_url, wait_until='domcontentloaded')
+            
+            # Gunakan aws_page sebagai page aktif
+            page = aws_page
+
             
             # Step 7: Extract user code from URL for logging
             user_code_match = re.search(r'user_code=([A-Z0-9\-]+)', page.url)
@@ -298,15 +370,32 @@ async def main():
             log("📝 Step 10: Filling email (human-like typing)...")
             async def step10():
                 email_input = page.locator("input[type='email']").first
+                # Hover dulu sebelum klik
+                await email_input.hover()
+                await human_delay(0.3, 0.7)
                 await email_input.click()
-                await asyncio.sleep(0.3)
+                await human_delay(0.4, 1.0)  # Jeda setelah klik, seolah sedang 'berpikir'
                 await email_input.fill("")
-                await email_input.press_sequentially(email, delay=75)
-                await asyncio.sleep(0.5)
+                # Variasi kecepatan mengetik: 120-250ms per karakter
+                typing_delay = random.randint(120, 250)
+                await email_input.press_sequentially(email, delay=typing_delay)
+                await human_delay(0.5, 1.5)  # Jeda setelah selesai mengetik
                 
                 continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
-                await continue_btn.click()
-                await asyncio.sleep(3)
+                await human_move_and_click(continue_btn)
+                await human_delay(2.0, 4.0)
+                
+                # Fallback tekan continue jika macet
+                for _ in range(5):
+                    if await page.locator("input[type='text']").count() > 0:
+                        break # Sudah pindah ke halaman pengisian nama
+                    try:
+                        if await continue_btn.is_visible(timeout=1000):
+                            log("⚠️  Halaman email macet, menekan tombol Continue lagi...")
+                            await continue_btn.evaluate("node => node.click()")
+                    except Exception:
+                        pass
+                    await human_delay(1.5, 2.5)
             
             await retry_with_refresh(page, step10, "Step 10: Fill email")
             log("✅ Email submitted")
@@ -314,29 +403,37 @@ async def main():
             # Step 11: Fill name with human-like typing
             log("📝 Step 11: Filling name (human-like typing)...")
             
-            # Delay 2 detik sebelum memulai pengisian
-            await asyncio.sleep(2)
+            # Jeda acak sebelum mulai mengisi nama (seperti manusia yang berpikir)
+            await human_delay(1.5, 3.5)
             
             async def step11():
                 name_input = page.locator("input[type='text']").first
+                await name_input.hover()
+                await human_delay(0.3, 0.8)
                 await name_input.click()
-                await asyncio.sleep(0.3)
+                await human_delay(0.5, 1.2)  # Jeda seolah 'mengingat nama'
                 await name_input.fill("")
-                await name_input.press_sequentially(full_name, delay=75)
-                await asyncio.sleep(0.5)
+                # Typing speed bervariasi - manusia tidak selalu mengetik sama cepatnya
+                typing_delay = random.randint(150, 300)
+                await name_input.press_sequentially(full_name, delay=typing_delay)
+                await human_delay(0.8, 2.0)
                 
                 continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
-                await continue_btn.click()
-                await asyncio.sleep(2)
+                await human_move_and_click(continue_btn)
+                await human_delay(1.5, 3.0)
                 
-                # Mekanisme pencadangan (fallback) jika klik pertama gagal atau halaman lambat
-                try:
-                    if await continue_btn.is_visible():
-                        log("⚠️  Form masih terbuka, mengklik tombol Continue sekali lagi...")
-                        await continue_btn.click(timeout=3000)
-                        await asyncio.sleep(2)
-                except Exception:
-                    pass
+                # Fallback tekan continue jika macet
+                for _ in range(5):
+                    # Setelah nama, masuk ke halaman yang menampilkan input OTP
+                    if await page.locator("input[autocomplete='one-time-code'], input[data-testid*='otp']").count() > 0:
+                        break 
+                    try:
+                        if await continue_btn.is_visible(timeout=1000):
+                            log("⚠️  Halaman nama macet, menekan tombol Continue lagi...")
+                            await continue_btn.evaluate("node => node.click()")
+                    except Exception:
+                        pass
+                    await human_delay(1.5, 2.5)
 
             await retry_with_refresh(page, step11, "Step 11: Fill name")
             log("✅ Name submitted")
@@ -375,44 +472,98 @@ async def main():
             # Auto-fill OTP ke browser
             log("📝 Mengisi OTP ke form browser...")
             async def step12_otp():
-                otp_input = page.locator("input[type='text'], input[type='number'], input[data-testid*='otp'], input[autocomplete='one-time-code']").first
-                await otp_input.click()
-                await otp_input.fill("")
-                await otp_input.press_sequentially(otp_code, delay=100)
-                log("✅ OTP diketik")
-                await asyncio.sleep(0.5)
+                # Gunakan selector yang sangat spesifik untuk OTP
+                otp_inputs = page.locator("input[autocomplete='one-time-code'], input[data-testid*='otp']")
+                if await otp_inputs.count() == 0:
+                    otp_inputs = page.locator("input[type='text'], input[type='number']")
                 
-                # Submit OTP
-                submit_btn = page.locator("button:has-text('Continue'), button:has-text('Verify'), button:has-text('Lanjutkan'), button:has-text('Submit')").first
-                await submit_btn.click()
-                log("✅ OTP submitted")
+                count = await otp_inputs.count()
+                
+                # AWS bisa merender 6 kotak terpisah atau 1 kotak teks panjang
+                if count >= 6:
+                    log("   Mendeteksi 6 kotak input OTP. Mengisi satu per satu...")
+                    for i in range(6):
+                            # Fokus dan ketik satu digit ke kotak spesifik
+                        await otp_inputs.nth(i).focus()
+                        await otp_inputs.nth(i).fill("")
+                        await otp_inputs.nth(i).press_sequentially(otp_code[i])
+                        await asyncio.sleep(0.05)
+                else:
+                    log("   Mendeteksi 1 kotak input OTP. Mengisi keseluruhan...")
+                    await otp_inputs.first.focus()
+                    await otp_inputs.first.fill("")
+                    await otp_inputs.first.press_sequentially(otp_code, delay=100)
+                
+                log("✅ OTP diketik secara akurat")
+                await asyncio.sleep(1)
+                
+                # Submit OTP secara global
+                await page.keyboard.press("Enter")
+                log("✅ OTP disubmit (menggunakan tombol Enter)")
                 await asyncio.sleep(3)
                 
-                # Mekanisme pencadangan (fallback) jika klik pertama gagal atau halaman lambat
+                # Mekanisme pencadangan (fallback) jika menggunakan tombol
                 try:
+                    submit_btn = page.locator("button:has-text('Continue'), button:has-text('Verify'), button:has-text('Lanjutkan'), button:has-text('Submit')").first
                     if await submit_btn.is_visible():
-                        log("⚠️  Form masih terbuka, mengklik tombol Submit sekali lagi...")
-                        await submit_btn.click(timeout=3000)
+                        log("⚠️  Form masih terbuka, mengklik tombol Submit secara manual...")
+                        await submit_btn.evaluate("node => node.click()")
                         await asyncio.sleep(2)
                 except Exception:
                     pass
 
             try:
-                await retry_with_refresh(page, step12_otp, "Step 12: Fill OTP")
+                await step12_otp()
             except Exception as e:
                 log(f"⚠️  Gagal auto-fill OTP: {e}")
                 log("   Silakan isi OTP secara manual di browser...")
             
-            # Tunggu halaman password muncul
+            # Tunggu halaman password muncul dengan fallback
             log("🔍 Menunggu halaman password...")
-            async def wait_pass():
-                await page.wait_for_selector("input[type='password']", timeout=45000)
-                
             try:
-                await retry_with_refresh(page, wait_pass, "Step 12: Wait for password page", post_refresh_fn=post_refresh_aws)
+                # Polling dan klik tombol submit berulang kali jika masih terlihat di layar
+                # AWS terkadang mengabaikan klik pertama (animasi belum selesai, anti-bot, dll)
+                for _ in range(15): # 15 iterasi x 3 detik = ~45 detik
+                    # 1. Periksa apakah transisi sudah berhasil
+                    if await page.locator("input[type='password']").count() > 0:
+                        break # Halaman tujuan (password) sudah muncul
+                        
+                    # 2. Jika belum, periksa tombol-tombol submit/continue di halaman ini
+                    try:
+                        # PENTING: Jangan pakai button[type='submit'] karena itu juga
+                        # mencocokkan tombol tersembunyi di dalam Cookie Consent Overlay AWS!
+                        # Gunakan hanya selector berbasis teks yang spesifik untuk form OTP.
+                        stuck_btns = page.locator(
+                            "button:has-text('Continue'):not(:has-text('Cookie')), "
+                            "button:has-text('Verify'):not(:has-text('Cookie')), "
+                            "button:has-text('Lanjutkan'):not(:has-text('Cookie'))"
+                        )
+                        count = await stuck_btns.count()
+                        
+                        # Loop semua tombol (seringkali ada hidden button untuk mobile/desktop view)
+                        for i in range(count):
+                            btn = stuck_btns.nth(i)
+                            if await btn.is_visible():
+                                log("⚠️  Form belum berpindah. Mencoba menekan tombol submit (fallback)...")
+                                await btn.evaluate("node => node.click()")
+                                break # Klik yang pertama terlihat, lalu lanjut tidur
+                    except Exception:
+                        pass
+                        
+                    await asyncio.sleep(3)
+                
+                # Pastikan input password benar-benar sudah siap diketik
+                await page.wait_for_selector("input[type='password']", timeout=5000)
                 log("✅ Halaman password terdeteksi")
-            except:
-                log("⚠️  Timeout menunggu halaman password")
+            except Exception as e:
+                log(f"⚠️  Timeout menunggu halaman password")
+                page_text = await page.content()
+                log(f"   URL saat ini: {page.url}")
+                error_texts = await page.locator("[role='alert'], .awsui-alert, .awsui-alert-content, .amplify-alert, [class*='error']").all_text_contents()
+                if error_texts:
+                    log(f"   Teks Error di layar: {error_texts}")
+                await page.screenshot(path="error_password_timeout.png")
+                log("📸 Screenshot disimpan ke error_password_timeout.png")
                 return
             
             # Step 13: Fill password
@@ -434,19 +585,38 @@ async def main():
                 log("✅ Password filled in both fields")
                 await asyncio.sleep(0.5)
                 
+                # Klik tombol pertama kali
                 continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
-                await continue_btn.click()
+                await continue_btn.evaluate("node => node.click()")
                 log("✅ Password submitted")
                 await asyncio.sleep(3)
+                
+                # Mekanisme fallback macet setelah submit password
+                try:
+                    if await continue_btn.is_visible():
+                        log("⚠️  Halaman macet setelah isi password. Mengklik ulang tombol...")
+                        await continue_btn.evaluate("node => node.click()")
+                        await asyncio.sleep(2)
+                except Exception:
+                    pass
             elif count == 1:
                 await password_inputs.nth(0).fill(password)
                 log("✅ Password filled in 1 field")
                 await asyncio.sleep(0.5)
                 
                 continue_btn = page.locator("button:has-text('Continue'), button:has-text('Lanjutkan')").first
-                await continue_btn.click()
+                await continue_btn.evaluate("node => node.click()")
                 log("✅ Password submitted")
                 await asyncio.sleep(3)
+                
+                # Mekanisme fallback macet setelah submit password
+                try:
+                    if await continue_btn.is_visible():
+                        log("⚠️  Halaman macet setelah isi password. Mengklik ulang tombol...")
+                        await continue_btn.evaluate("node => node.click()")
+                        await asyncio.sleep(2)
+                except Exception:
+                    pass
             else:
                 log(f"⚠️  Expected at least 1 password field, found {count}")
             
@@ -483,6 +653,10 @@ async def main():
         
         finally:
             log("🧹 Cleaning up...")
+            try:
+                await aws_context.close()
+            except Exception:
+                pass
             await context.close()
             await browser.close()
             log("✅ Browser closed")

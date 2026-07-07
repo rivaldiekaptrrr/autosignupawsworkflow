@@ -6,7 +6,12 @@ Automation script for AWS Builder ID account signup through 9router using Playwr
 - Generates temporary email using the custom TempMail API (`bot.valtech.my.id`).
 - Automates login and navigation through the 9router dashboard.
 - Handles AWS Builder ID registration flow.
-- Simulates human-like typing delays to avoid bot detection mechanisms.
+- **Advanced Anti-Bot Stealth**: 
+  - Randomizes viewport size and sets realistic locale/timezone.
+  - Injects JavaScript to spoof `navigator.webdriver` and other automation flags.
+  - Simulates human-like mouse movements (hovering, random delays) before clicking.
+  - Uses randomized typing speeds (120-300ms) for form filling.
+  - Uses DOM injection (`node.click()`) to bypass invisible overlapping elements (like AWS Cookie banners).
 - Automatically polls and fills the OTP for email verification.
 - Authorizes OAuth scopes automatically.
 
@@ -52,14 +57,15 @@ The script will run Chromium in headful mode (visible UI) by default, providing 
 
 ## Workflow Overview
 1. **Email Generation**: Initiates a request to the TempMail API to create a temporary email address.
-2. **Browser Launch**: Launches a fresh incognito Chromium context with custom arguments to reduce automation detection.
+2. **Browser Launch**: Launches a fresh incognito Chromium context with custom stealth arguments (viewport randomization, spoofed navigator properties).
 3. **9router Authentication**: Logs into the dashboard and navigates to the Kiro provider page.
-4. **AWS Redirection**: Clicks to add an AWS Builder ID, which opens the AWS signup flow.
+4. **AWS Redirection**: Clicks to add an AWS Builder ID, which opens the AWS signup flow in a securely configured context.
 5. **Registration**: 
-   - Fills in the email and an extracted/capitalized name.
+   - Fills in the email and an extracted/capitalized name with randomized typing speed and mouse movements.
    - Polls the `/otp` API endpoint for the verification code.
    - Submits the OTP automatically.
    - Generates and fills a secure password (`A + {email}`).
+   - Safely bypasses any floating cookie consent forms using direct DOM clicks.
 6. **OAuth**: Clicks "Confirm and continue" and "Allow" to finalize the OAuth process.
 
 ## Documentation
