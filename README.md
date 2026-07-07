@@ -12,8 +12,10 @@ Automation script for AWS Builder ID account signup through 9router using Playwr
   - Simulates human-like mouse movements (hovering, random delays) before clicking.
   - Uses randomized typing speeds (120-300ms) for form filling.
   - Uses DOM injection (`node.click()`) to bypass invisible overlapping elements (like AWS Cookie banners).
+- **Interactive Batch Creation**: Prompts the user for the number of accounts to create and runs sequentially with delays to prevent burst detection.
 - Automatically polls and fills the OTP for email verification.
 - Authorizes OAuth scopes automatically.
+- Outputs a clean summary table of generated accounts at the end of the session.
 
 ## Prerequisites
 - Python 3.8 or higher.
@@ -53,7 +55,11 @@ To start the automation process, run the script from your terminal:
 python automation.py
 ```
 
-The script will run Chromium in headful mode (visible UI) by default, providing console logs for each step of the process.
+Upon starting, the script will prompt you interactively:
+```
+  💬 Berapa akun AWS yang ingin dibuat? 
+```
+Enter the number of accounts you wish to generate (e.g., `5`). The script will run Chromium in headful mode (visible UI) by default, executing the signup flow for the specified number of accounts sequentially. A 5-second delay is added between sessions to avoid rate-limiting.
 
 ## Workflow Overview
 1. **Email Generation**: Initiates a request to the TempMail API to create a temporary email address.
@@ -67,6 +73,7 @@ The script will run Chromium in headful mode (visible UI) by default, providing 
    - Generates and fills a secure password (`A + {email}`).
    - Safely bypasses any floating cookie consent forms using direct DOM clicks.
 6. **OAuth**: Clicks "Confirm and continue" and "Allow" to finalize the OAuth process.
+7. **Summary Table**: Upon completing the requested number of loops, prints a summary table detailing the status and email of every attempted signup.
 
 ## Documentation
 For deeper insights into how the TempMail API works, refer to the [API_SPEC.md](API_SPEC.md) file included in this repository.
