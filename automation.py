@@ -645,6 +645,7 @@ async def main():
             log(f"   Password: {password}")
             log(f"   User code: {user_code}")
             log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+            return {"email": email, "password": password, "user_code": user_code}
         
         except Exception as e:
             log(f"❌ Error: {e}")
@@ -662,4 +663,59 @@ async def main():
             log("✅ Browser closed")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    print("")
+    print("  ╔════════════════════════════════════════╗")
+    print("  ║    AWS Account Signup Automation    ║")
+    print("  ╚════════════════════════════════════════╝")
+    print("")
+
+    # Tanya jumlah akun yang ingin dibuat
+    while True:
+        try:
+            total = int(input("  💬 Berapa akun AWS yang ingin dibuat? "))
+            if total < 1:
+                print("  ⚠️  Masukkan angka minimal 1.")
+                continue
+            break
+        except ValueError:
+            print("  ⚠️  Input tidak valid. Masukkan angka bulat.")
+
+    print(f"")
+    print(f"  ▶️  Memulai pembuatan {total} akun...")
+    print("")
+
+    results = []  # Menyimpan semua hasil akun
+
+    for i in range(1, total + 1):
+        print(f"")
+        print(f"  🔄 [ {i}/{total} ] Menjalankan sesi signup...")
+        print("")
+        result = asyncio.run(main())
+        if result:
+            results.append({"no": i, "status": "✅ Berhasil", **result})
+        else:
+            results.append({"no": i, "status": "❌ Gagal", "email": "-", "password": "-", "user_code": "-"})
+
+        # Jeda antar sesi agar tidak dianggap burst request oleh AWS
+        if i < total:
+            print(f"")
+            print(f"  ⏳ Jeda 5 detik sebelum sesi berikutnya...")
+            import time
+            time.sleep(5)
+
+    # Tampilkan ringkasan semua akun
+    print("")
+    print("  ╔" + "═" * 55 + "╗")
+    print("  ║{:^55}║".format("RINGKASAN HASIL SIGNUP"))
+    print("  ╠" + "═" * 55 + "╣")
+    print("  ║ {:>2}  {:<12}  {:<35} ║".format("No", "Status", "Email"))
+    print("  ╠" + "═" * 55 + "╣")
+    for r in results:
+        print("  ║ {:>2}  {:<12}  {:<35} ║".format(
+            r["no"], r["status"], r["email"][:35]
+        ))
+    print("  ╚" + "═" * 55 + "╝")
+    print("")
+    success = sum(1 for r in results if "✅" in r["status"])
+    print(f"  Total: {success}/{total} akun berhasil dibuat.")
+    print("")
