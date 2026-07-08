@@ -624,20 +624,20 @@ async def main():
             log("🔐 Step 14: Finalizing OAuth...")
             
             try:
-                # Click "Confirm and continue"
+                # Tunggu dan klik "Confirm and continue" (Timeout 30 detik)
                 confirm_btn = page.locator("button:has-text('Confirm'), button:has-text('Konfirmasi')").first
-                await confirm_btn.click(timeout=5000)
+                await confirm_btn.click(timeout=30000)
                 log("✅ Confirmation clicked")
                 await asyncio.sleep(3)
                 
-                # Click "Allow access"
+                # Tunggu dan klik "Allow access"
                 allow_btn = page.locator("button:has-text('Allow'), button:has-text('Izinkan')").first
-                await allow_btn.click(timeout=5000)
+                await allow_btn.click(timeout=30000)
                 log("✅ OAuth allowed")
                 await asyncio.sleep(3)
             except Exception as e:
-                log("⚠️  Tombol konfirmasi tidak ditemukan. AWS kemungkinan sudah auto-redirect.")
-                log("   Melanjutkan ke tahap akhir...")
+                log("⚠️  Tombol konfirmasi tidak muncul setelah menunggu 30 detik.")
+                log("   AWS kemungkinan sudah auto-redirect. Melanjutkan...")
             
             log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             log("🎉 AWS ACCOUNT SIGNUP COMPLETE!")
